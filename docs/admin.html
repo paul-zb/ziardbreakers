@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin concerts – Ziard Breakers</title>
+<link rel="icon" type="image/png" sizes="48x48" href="assets/images/favicon-48.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600&family=Rubik+Mono+One&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<style>
+  .admin { max-width: 1100px; }
+  .admin fieldset { border: 3px solid var(--ink); padding: 1rem 1.25rem 1.25rem; margin: 0 0 2rem; background: var(--white); }
+  .admin legend { font-weight: 600; padding: 0 .4rem; }
+  .admin .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  .admin .row input[type=password] { flex: 1 1 18rem; }
+  .admin input { font: inherit; padding: .55rem; border: 2px solid var(--ink); background: var(--white); width: 100%; border-radius: 0; }
+  .admin .btn.small { padding: .45rem .9rem; font-size: .95rem; }
+  .admin .btn.danger { background: var(--white); color: var(--ink); }
+  .admin .btn.danger:hover { background: #b91c1c; border-color: #b91c1c; color: var(--white); }
+  .admin .status { padding: .8rem 1rem; margin: 1rem 0; border: 3px solid var(--ink); background: var(--white); }
+  .admin .status.ok { border-color: #15803d; }
+  .admin .status.err { border-color: #b91c1c; }
+  .admin .status:empty { display: none; }
+  .gigs { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; gap: 1rem; }
+  .gig { display: grid; gap: .6rem; grid-template-columns: 1fr; padding: 1rem; border: 3px solid var(--ink); background: var(--white); }
+  .gig.past { opacity: .55; }
+  .gig label { font-size: .85rem; font-weight: 600; display: block; margin-bottom: .15rem; }
+  @media (min-width: 860px) { .gig { grid-template-columns: 11rem 1fr 1.3fr 1.6fr auto; align-items: end; } }
+  .actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .help { font-size: .95rem; }
+  .help li { margin-bottom: .35rem; }
+</style>
+</head>
+<body>
+<header class="site-header">
+  <a class="logo" href="./">Ziard Breakers</a>
+  <span>Admin concerts</span>
+</header>
+<main class="wrap admin">
+  <h1>Gérer les concerts</h1>
+
+  <fieldset>
+    <legend>Connexion GitHub</legend>
+    <div class="row">
+      <input type="password" id="token" autocomplete="off" placeholder="Colle ton jeton GitHub ici" aria-label="Jeton GitHub">
+      <button class="btn small" id="connect" type="button">Se connecter</button>
+      <button class="btn small danger" id="logout" type="button" hidden>Se déconnecter</button>
+    </div>
+    <p class="help"><label><input type="checkbox" id="remember" style="width:auto"> Se souvenir de moi sur cet appareil</label></p>
+    <details class="help">
+      <summary>Comment obtenir un jeton ?</summary>
+      <ol>
+        <li>Sur GitHub : photo de profil → <strong>Settings</strong> → <strong>Developer settings</strong> → <strong>Personal access tokens</strong> → <strong>Fine-grained tokens</strong> → <strong>Generate new token</strong>.</li>
+        <li><strong>Repository access</strong> : « Only select repositories » → <code>ziardbreakers</code>.</li>
+        <li><strong>Permissions</strong> → <strong>Contents</strong> : « Read and write ».</li>
+        <li>Génère le jeton, copie-le et colle-le ci-dessus. Ne le partage jamais.</li>
+      </ol>
+    </details>
+  </fieldset>
+
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+
+  <section id="editor" hidden>
+    <div class="actions" style="margin-bottom:1.25rem">
+      <button class="btn" id="add" type="button">+ Ajouter un concert</button>
+    </div>
+    <ul class="gigs" id="gigs"></ul>
+    <div class="actions">
+      <button class="btn" id="save" type="button">Publier sur le site</button>
+      <button class="btn danger" id="reload" type="button">Annuler les modifications</button>
+    </div>
+    <p class="help">Après publication, le site se met à jour tout seul en 2 à 3 minutes.</p>
+  </section>
+</main>
+
+<script>
+(() => {
+  const OWNER = 'paul-zb', REPO = 'ziardbreakers', BRANCH = 'main', FILE = 'data/concerts.json';
+  const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE}`;
+  const KEY = 'zb-admin-token';
+  const $ = id => document.getElementById(id);
+  let sha = null, gigs = [], dirty = false;
+
+  const store = {
+    get() { try { return localStorage.getItem(KEY) || sessionStorage.getItem(KEY) || ''; } catch { return ''; } },
+    set(t, remember) { try { (remember ? localStorage : sessionStorage).setItem(KEY, t); } catch {} },
+    clear() { try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch {} }
+  };
+
+  const status = (msg, kind = '') => { const s = $('status'); s.className = 'status ' + kind; s.innerHTML = msg; };
+
+  // Base64 <-> texte UTF-8 (accents)
+  const b64decode = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), c => c.charCodeAt(0)));
+  const b64encode = s => { let bin = ''; new TextEncoder().encode(s).forEach(b => bin += String.fromCharCode(b)); return btoa(bin); };
+
+  const gh = async (method, body) => {
+    const res = await fetch(method === 'GET' ? `${API}?ref=${BRANCH}` : API, {
+      method, cache: 'no-store',
+      headers: { Authorization: `Bearer ${$('token').value.trim()}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      body: body && JSON.stringify(body)
+    });
+    if (!res.ok) {
+      const e = new Error(res.status === 401 ? 'Jeton invalide ou expiré.'
+        : res.status === 403 || res.status === 404 ? "Ce jeton n'a pas accès au dépôt (vérifie « Contents : Read and write » sur ziardbreakers)."
+        : res.status === 409 ? 'Le fichier a été modifié entre-temps. Recharge et refais tes changements.'
+        : `Erreur GitHub (${res.status}).`);
+      e.status = res.status; throw e;
+    }
+    return res.json();
+  };
+
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  const field = (label, key, g, type = 'text', placeholder = '') => {
+    const wrap = document.createElement('div');
+    const id = 'f' + Math.random().toString(36).slice(2);
+    const l = document.createElement('label'); l.htmlFor = id; l.textContent = label;
+    const i = document.createElement('input'); i.id = id; i.type = type; i.value = g[key] || ''; i.placeholder = placeholder;
+    i.addEventListener('input', () => { g[key] = i.value.trim(); dirty = true; });
+    if (key === 'date') i.addEventListener('change', render); // retri une fois la date choisie
+    wrap.append(l, i); return wrap;
+  };
+
+  const render = () => {
+    const ul = $('gigs');
+    ul.textContent = '';
+    // Plus récents en haut, comme sur la page Tour
+    [...gigs].sort((a, b) => (b.date || '9999').localeCompare(a.date || '9999')).forEach(g => {
+      const li = document.createElement('li');
+      li.className = 'gig' + (g.date && g.date < today() ? ' past' : '');
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn small danger'; del.textContent = 'Supprimer';
+      del.addEventListener('click', () => {
+        if (!confirm(`Supprimer ${g.lieu || 'ce concert'} (${g.date || 'sans date'}) ?`)) return;
+        gigs = gigs.filter(x => x !== g); dirty = true; render();
+      });
+      li.append(field('Date', 'date', g, 'date'), field('Ville', 'ville', g, 'text', 'Lille'),
+        field('Salle', 'lieu', g, 'text', 'Le Bidule'), field('Lien billetterie (optionnel)', 'url', g, 'url', 'https://…'), del);
+      ul.append(li);
+    });
+  };
+
+  const validate = () => {
+    for (const g of gigs) {
+      const name = g.lieu || g.date || 'un concert';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(g.date || '')) return `Date manquante pour « ${name} ».`;
+      if (!g.ville) return `Ville manquante pour le ${g.date}.`;
+      if (!g.lieu) return `Salle manquante pour le ${g.date}.`;
+      if (g.url && !/^https?:\/\//.test(g.url)) return `Le lien du ${g.date} doit commencer par https://`;
+    }
+    return '';
+  };
+
+  const serialize = () => '[\n' + [...gigs].sort((a, b) => a.date.localeCompare(b.date))
+    .map(g => '  ' + JSON.stringify({ date: g.date, ville: g.ville, lieu: g.lieu, url: g.url || '' })).join(',\n') + '\n]\n';
+
+  const load = async () => {
+    status('Chargement…');
+    const data = await gh('GET');
+    sha = data.sha;
+    gigs = JSON.parse(b64decode(data.content)).map(g => ({ date: g.date || '', ville: g.ville || '', lieu: g.lieu || '', url: g.url || '' }));
+    dirty = false; render();
+    $('editor').hidden = false; $('logout').hidden = false;
+    status(`${gigs.length} concerts chargés.`, 'ok');
+  };
+
+  const connect = async () => {
+    if (!$('token').value.trim()) return status('Colle d’abord ton jeton GitHub.', 'err');
+    try { await load(); store.set($('token').value.trim(), $('remember').checked); }
+    catch (e) { status(e.message, 'err'); }
+  };
+
+  $('connect').addEventListener('click', connect);
+  $('token').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+  $('logout').addEventListener('click', () => {
+    store.clear(); $('token').value = ''; $('editor').hidden = true; $('logout').hidden = true; status('Déconnecté.');
+  });
+  $('add').addEventListener('click', () => {
+    gigs.push({ date: today(), ville: '', lieu: '', url: '' }); dirty = true; render();
+    const first = $('gigs').querySelector('.gig:not(.past) input[type=text]'); first && first.focus();
+  });
+  $('reload').addEventListener('click', async () => {
+    if (dirty && !confirm('Annuler toutes les modifications non publiées ?')) return;
+    try { await load(); } catch (e) { status(e.message, 'err'); }
+  });
+  $('save').addEventListener('click', async () => {
+    const err = validate(); if (err) return status(err, 'err');
+    $('save').disabled = true; status('Publication…');
+    try {
+      const res = await gh('PUT', { message: 'Concerts : mise à jour depuis l’admin', content: b64encode(serialize()), sha, branch: BRANCH });
+      sha = res.content.sha; dirty = false;
+      status(`Publié ! Le site sera à jour dans 2 à 3 minutes. <a href="https://github.com/${OWNER}/${REPO}/actions" target="_blank" rel="noopener">Suivre la mise à jour</a>`, 'ok');
+    } catch (e) { status(e.message, 'err'); }
+    finally { $('save').disabled = false; }
+  });
+  window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+
+  const saved = store.get();
+  if (saved) { $('token').value = saved; try { $('remember').checked = !!localStorage.getItem(KEY); } catch {} connect(); }
+})();
+</script>
+</body>
+</html>
