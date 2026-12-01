@@ -32,6 +32,8 @@ const pressAll = presse.map(card).join('\n');
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT);
 fs.cpSync('assets', `${OUT}/assets`, { recursive: true });
+// Page admin des concerts (autonome, non référencée)
+fs.copyFileSync(`${SRC}/admin.html`, `${OUT}/admin.html`);
 
 for (const f of fs.readdirSync(`${SRC}/pages`)) {
   const src = fs.readFileSync(`${SRC}/pages/${f}`, 'utf8');
