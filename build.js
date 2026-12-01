@@ -1,6 +1,8 @@
 // Assemble les pages dans docs/ : node build.js
 const fs = require('fs');
 const OUT = 'docs', SRC = 'src';
+// Adresse publique du site (sert aux aperçus de partage Open Graph)
+const SITE = 'https://paul-zb.github.io/ziardbreakers/';
 const layout = fs.readFileSync(`${SRC}/layout.html`, 'utf8');
 const concerts = JSON.parse(fs.readFileSync('data/concerts.json', 'utf8'))
   .sort((a, b) => a.date.localeCompare(b.date));
@@ -38,14 +40,19 @@ for (const f of fs.readdirSync(`${SRC}/pages`)) {
   const content = src.replace(/^<!--.*?-->/, '')
     .replace('{{concerts}}', () => list)
     .replace('{{presse}}', () => pressHome)
-    .replace('{{presse_all}}', () => pressAll);
+    .replace('{{presse_all}}', () => pressAll)
+    // <li data-requires="chemin"> : affiché seulement si le fichier existe
+    .replace(/[ \t]*<li data-requires="([^"]+)">[\s\S]*?<\/li>\n?/g, (m, p) =>
+      fs.existsSync(p) ? m.replace(` data-requires="${p}"`, '') : '');
   const html = layout
-    .replace('{{fulltitle}}', f === 'index.html' ? 'Ziard Breakers – Punk rock à Lille' : `${title} – Ziard Breakers`)
-    .replace('{{description}}', esc(desc))
+    .replaceAll('{{fulltitle}}', f === 'index.html' ? 'Ziard Breakers – Punk rock à Lille' : `${title} – Ziard Breakers`)
+    .replaceAll('{{description}}', esc(desc))
+    .replace('{{url}}', SITE + (f === 'index.html' ? '' : f))
     .replace('{{page}}', f.replace('.html', ''))
     .replace(`href="${f}"`, `href="${f}" aria-current="page"`)
     .replace('{{json}}', () => json)
-    .replace('{{content}}', () => content);
+    .replace('{{content}}', () => content)
+    .replaceAll('{{site}}', SITE);
   fs.writeFileSync(`${OUT}/${f}`, html);
 }
 console.log('Site généré dans docs/');
